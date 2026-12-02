@@ -92,14 +92,20 @@ function drawEnemy(ctx, e) {
   if (ENEMY_DEFS[e.type].hp > 1) {
     ctx.fillStyle = e.hp >= 2 ? color : '#ffffff';
     ctx.beginPath();
-    ctx.arc(e.x - 8, e.y - r - 8, 3, 0, Math.PI * 2);
+    ctx.arc(e.x - 9, e.y - r - 9, 3.5, 0, Math.PI * 2);
     ctx.fill();
     if (e.hp >= 2) {
       ctx.beginPath();
-      ctx.arc(e.x + 8, e.y - r - 8, 3, 0, Math.PI * 2);
+      ctx.arc(e.x + 9, e.y - r - 9, 3.5, 0, Math.PI * 2);
       ctx.fill();
     }
   }
+  // A bright core inside every enemy: a filled centre reads at a glance,
+  // where a bare outline looks like a wireframe doodle.
+  ctx.beginPath();
+  ctx.arc(e.x, e.y, Math.max(3, r * 0.3), 0, Math.PI * 2);
+  ctx.fillStyle = flash;
+  ctx.fill();
 }
 
 function drawPlayer(ctx, world) {
@@ -119,13 +125,31 @@ function drawPlayer(ctx, world) {
   // Blink while invulnerable; the blink itself says "you cannot be hit".
   if (p.invuln > 0 && Math.floor(world.time * 12) % 2 === 0) return;
   const a = p.angle;
-  const nose = [p.x + Math.cos(a) * 20, p.y + Math.sin(a) * 20];
-  const left = [p.x + Math.cos(a + 2.45) * 15, p.y + Math.sin(a + 2.45) * 15];
-  const back = [p.x + Math.cos(a + Math.PI) * 9, p.y + Math.sin(a + Math.PI) * 9];
-  const right = [p.x + Math.cos(a - 2.45) * 15, p.y + Math.sin(a - 2.45) * 15];
+  // A soft halo so the ship reads as the brightest thing in the arena.
+  ctx.beginPath();
+  ctx.arc(p.x, p.y, 30, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(77,243,255,0.07)';
+  ctx.fill();
+  // Engine flame: a flickering triangle behind the ship while it moves.
+  const speed = Math.hypot(p.vx, p.vy);
+  if (speed > 60 || p.dashTimer > 0) {
+    const flick = 10 + Math.sin(world.time * 42) * 4 + (p.dashTimer > 0 ? 12 : 0);
+    const bx = p.x + Math.cos(a + Math.PI) * 10;
+    const by = p.y + Math.sin(a + Math.PI) * 10;
+    const tip = [bx + Math.cos(a + Math.PI) * flick, by + Math.sin(a + Math.PI) * flick];
+    const side1 = [bx + Math.cos(a + Math.PI / 2) * 6, by + Math.sin(a + Math.PI / 2) * 6];
+    const side2 = [bx + Math.cos(a - Math.PI / 2) * 6, by + Math.sin(a - Math.PI / 2) * 6];
+    drawShape(ctx, [tip, side1, side2], p.dashTimer > 0 ? '#ffffff' : '#ffb14d', 'rgba(255,177,77,0.35)');
+  }
+  // A proper dart ship, bigger than round 1's: nose, swept wings, notched
+  // tail, and a white cockpit dot. Small ships vanish in a screenshot.
+  const nose = [p.x + Math.cos(a) * 24, p.y + Math.sin(a) * 24];
+  const left = [p.x + Math.cos(a + 2.45) * 18, p.y + Math.sin(a + 2.45) * 18];
+  const back = [p.x + Math.cos(a + Math.PI) * 11, p.y + Math.sin(a + Math.PI) * 11];
+  const right = [p.x + Math.cos(a - 2.45) * 18, p.y + Math.sin(a - 2.45) * 18];
   drawShape(ctx, [nose, left, back, right], COLORS.player, 'rgba(77,243,255,0.22)');
   ctx.beginPath();
-  ctx.arc(p.x, p.y, 3.5, 0, Math.PI * 2);
+  ctx.arc(p.x, p.y, 4, 0, Math.PI * 2);
   ctx.fillStyle = COLORS.playerCore;
   ctx.fill();
   // A shield ring while a shield charge is held.
@@ -148,6 +172,13 @@ function drawPlayer(ctx, world) {
 }
 
 function drawHud(ctx, world) {
+  // A faint strip behind the top HUD so the score, lives and wave stay
+  // readable over bright explosions and nebulae.
+  const strip = ctx.createLinearGradient(0, 0, 0, 96);
+  strip.addColorStop(0, 'rgba(7,3,18,0.72)');
+  strip.addColorStop(1, 'rgba(7,3,18,0)');
+  ctx.fillStyle = strip;
+  ctx.fillRect(0, 0, VIEW_W, 96);
   ctx.textAlign = 'center';
   ctx.textBaseline = 'alphabetic';
   // Score, dead centre at the top: the number the whole game is about.
@@ -155,8 +186,8 @@ function drawHud(ctx, world) {
   ctx.font = '700 13px "Segoe UI", system-ui, sans-serif';
   ctx.fillText('S C O R E', VIEW_W / 2, 26);
   ctx.fillStyle = COLORS.text;
-  ctx.font = '800 34px "Segoe UI", system-ui, sans-serif';
-  ctx.fillText(String(world.score).padStart(6, '0'), VIEW_W / 2, 58);
+  ctx.font = '800 38px "Segoe UI", system-ui, sans-serif';
+  ctx.fillText(String(world.score).padStart(6, '0'), VIEW_W / 2, 60);
   ctx.fillStyle = COLORS.dim;
   ctx.font = '700 12px "Segoe UI", system-ui, sans-serif';
   ctx.fillText(`BEST ${String(Math.max(world.best, world.score)).padStart(6, '0')}`, VIEW_W / 2, 78);
@@ -223,8 +254,16 @@ function drawHud(ctx, world) {
 function drawBackground(ctx, world) {
   ctx.fillStyle = COLORS.bg;
   ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+  // Nebula washes first, so the grid and stars sit on colour, not black.
+  for (const n of world.nebulae) {
+    const g = ctx.createRadialGradient(n.x, n.y, 0, n.x, n.y, n.r);
+    g.addColorStop(0, n.color);
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(n.x - n.r, n.y - n.r, n.r * 2, n.r * 2);
+  }
   // Faint hex-grid floor, drifting slowly with time.
-  ctx.strokeStyle = COLORS.grid;
+  ctx.strokeStyle = '#241447';
   ctx.lineWidth = 1;
   const step = 64;
   const off = (world.time * 6) % step;
@@ -238,14 +277,16 @@ function drawBackground(ctx, world) {
     ctx.lineTo(VIEW_W, y);
   }
   ctx.stroke();
-  // Stars, twinkling.
+  // Stars, twinkling, a few tinted so the sky is not one flat colour.
   for (const s of world.stars) {
-    const a = 0.35 + 0.35 * Math.sin(world.time * 1.5 + s.tw);
-    ctx.fillStyle = `rgba(207,216,255,${a.toFixed(3)})`;
+    const a = 0.35 + 0.4 * Math.sin(world.time * 1.5 + s.tw);
+    ctx.globalAlpha = a;
+    ctx.fillStyle = s.tint;
     ctx.beginPath();
     ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
     ctx.fill();
   }
+  ctx.globalAlpha = 1;
   // A soft vignette so the arena's edges read as a boundary.
   const edge = ctx.createRadialGradient(VIEW_W / 2, VIEW_H / 2, 300, VIEW_W / 2, VIEW_H / 2, 760);
   edge.addColorStop(0, 'rgba(0,0,0,0)');
@@ -375,16 +416,22 @@ export function drawWorld(ctx, world, paused) {
 
   for (const e of world.enemies) drawEnemy(ctx, e);
 
-  // Player bullets: bright dashes with a faint halo.
+  // Player bullets: bright dashes with a faint halo and a hot core.
   for (const b of world.bullets) {
     ctx.beginPath();
-    ctx.moveTo(b.x - b.vx * 0.016, b.y - b.vy * 0.016);
+    ctx.moveTo(b.x - b.vx * 0.02, b.y - b.vy * 0.02);
     ctx.lineTo(b.x, b.y);
-    ctx.strokeStyle = COLORS.bullet;
-    ctx.lineWidth = 4;
+    ctx.strokeStyle = 'rgba(255,225,77,0.35)';
+    ctx.lineWidth = 8;
     ctx.stroke();
     ctx.beginPath();
-    ctx.arc(b.x, b.y, 3, 0, Math.PI * 2);
+    ctx.moveTo(b.x - b.vx * 0.02, b.y - b.vy * 0.02);
+    ctx.lineTo(b.x, b.y);
+    ctx.strokeStyle = COLORS.bullet;
+    ctx.lineWidth = 4.5;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(b.x, b.y, 3.5, 0, Math.PI * 2);
     ctx.fillStyle = '#fff8c9';
     ctx.fill();
   }
@@ -403,6 +450,24 @@ export function drawWorld(ctx, world, paused) {
 
   drawPlayer(ctx, world);
 
+  // Shockwave rings from kills, expanding and fading.
+  for (const ring of world.rings) {
+    const a = Math.max(0, ring.life / ring.maxLife);
+    ctx.globalAlpha = a * 0.8;
+    ctx.beginPath();
+    ctx.arc(ring.x, ring.y, ring.r, 0, Math.PI * 2);
+    ctx.strokeStyle = ring.color;
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    ctx.globalAlpha = a * 0.25;
+    ctx.beginPath();
+    ctx.arc(ring.x, ring.y, ring.r * 0.7, 0, Math.PI * 2);
+    ctx.strokeStyle = ring.color;
+    ctx.lineWidth = 7;
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+
   // Particles and floating score text.
   for (const pt of world.particles) {
     ctx.globalAlpha = Math.max(0, pt.life / pt.max);
@@ -414,8 +479,12 @@ export function drawWorld(ctx, world, paused) {
   for (const f of world.floaters) {
     const a = Math.max(0, (f.until - world.time) / 0.9);
     ctx.globalAlpha = a;
+    ctx.font = '800 17px "Segoe UI", system-ui, sans-serif';
+    // A dark outline keeps the popup readable over bright explosions.
+    ctx.strokeStyle = 'rgba(7,3,18,0.85)';
+    ctx.lineWidth = 4;
+    ctx.strokeText(f.text, f.x, f.y - (0.9 - (f.until - world.time)) * 30);
     ctx.fillStyle = f.color;
-    ctx.font = '800 16px "Segoe UI", system-ui, sans-serif';
     ctx.fillText(f.text, f.x, f.y - (0.9 - (f.until - world.time)) * 30);
   }
   ctx.globalAlpha = 1;

@@ -17,18 +17,41 @@ function blankInput() {
 }
 
 // The autopilot: chase the nearest core or enemy, dash through an enemy
-// that gets close, and otherwise keep moving so the frame stays busy.
+// that gets close, and otherwise keep moving so the frame stays busy. It
+// also dodges: it never steers into a close enemy unless the dash is ready
+// to kill it, and it sidesteps enemy bullets heading for the ship —
+// otherwise the denser waves kill it before the screenshot is taken.
 function autopilotInput(world) {
   const p = world.player;
   const input = blankInput();
   if (!p.alive) return input;
 
-  // A close enemy is a dash target: the risk that pays.
+  // Sidestep an enemy bullet closing in on the ship.
+  for (const b of world.enemyBullets) {
+    const d = Math.hypot(b.x - p.x, b.y - p.y);
+    if (d < 110) {
+      const closing = (b.x - p.x) * b.vx + (b.y - p.y) * b.vy;
+      if (closing > 0) {
+        const bl = Math.hypot(b.vx, b.vy) || 1;
+        input.mx = -b.vy / bl;
+        input.my = b.vx / bl;
+        return input;
+      }
+    }
+  }
+
+  // A close enemy is a dash target: the risk that pays — but only when the
+  // dash is actually ready. Without it, back away instead of ramming.
   let threat = null;
   let threatD = 130;
   for (const e of world.enemies) {
     const d = Math.hypot(e.x - p.x, e.y - p.y);
     if (d < threatD) { threatD = d; threat = e; }
+  }
+  if (threat && threatD < 70 && p.dashCooldown > 0) {
+    input.mx = (p.x - threat.x) / threatD;
+    input.my = (p.y - threat.y) / threatD;
+    return input;
   }
   if (threat && p.dashCooldown <= 0) {
     input.dash = true;
@@ -74,8 +97,17 @@ function autopilotInput(world) {
     return input;
   }
   if (target && targetD > 24) {
-    input.mx = (target.x - p.x) / targetD;
-    input.my = (target.y - p.y) / targetD;
+    // Chase the target, but blend in a pull toward the arena's centre so
+    // the ship (and the action) stays in frame instead of hugging an edge.
+    let mx = (target.x - p.x) / targetD;
+    let my = (target.y - p.y) / targetD;
+    const cd = Math.hypot(640 - p.x, 360 - p.y) || 1;
+    const pull = Math.min(0.45, cd / 900);
+    mx += ((640 - p.x) / cd) * pull;
+    my += ((360 - p.y) / cd) * pull;
+    const ml = Math.hypot(mx, my) || 1;
+    input.mx = mx / ml;
+    input.my = my / ml;
     input.mouseX = target.x;
     input.mouseY = target.y;
     input.mouseFresh = true;
@@ -121,13 +153,14 @@ export function runShotScene(name, seed) {
     return world;
   }
   if (name === 'action') {
-    // Six and a half seconds into wave 3: the roster is still mostly alive,
-    // so the frame is dense, and the combo is usually already running.
-    startAndSkipToWave(world, 3, 6.5);
+    // Eight seconds into wave 4: the roster is still mostly alive, so the
+    // frame is dense — drifters, chasers, spitters and splitters together —
+    // and the combo is usually already running.
+    startAndSkipToWave(world, 4, 8);
     return world;
   }
   if (name === 'surge') {
-    startAndSkipToWave(world, 5, 7);
+    startAndSkipToWave(world, 5, 8);
     // Hand the player a shield and rapid fire so the frame shows the
     // power-up HUD as well as the dense surge.
     world.effects.shield = 1;

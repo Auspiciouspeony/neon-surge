@@ -25,12 +25,22 @@ function loadBest() {
 export function createWorld(seed) {
   const rng = makeRng(seed >>> 0);
   const stars = [];
-  for (let i = 0; i < 110; i++) {
-    stars.push({ x: rng.range(0, VIEW_W), y: rng.range(0, VIEW_H), r: rng.range(0.6, 1.8), tw: rng.range(0, Math.PI * 2) });
+  for (let i = 0; i < 170; i++) {
+    stars.push({ x: rng.range(0, VIEW_W), y: rng.range(0, VIEW_H), r: rng.range(0.6, 2.2), tw: rng.range(0, Math.PI * 2), tint: rng.pick(['#cfd8ff', '#cfd8ff', '#cfd8ff', '#ffd9f5', '#c9fff2']) });
+  }
+  // Nebula clouds: big soft colour washes that keep the arena from reading
+  // as empty black in a still frame. Fixed at creation from the same seed,
+  // so a seeded replay draws the same sky.
+  const nebulae = [];
+  const nebColors = ['rgba(122,63,255,0.16)', 'rgba(255,93,180,0.12)', 'rgba(63,159,255,0.14)', 'rgba(125,255,138,0.08)'];
+  for (let i = 0; i < 5; i++) {
+    nebulae.push({ x: rng.range(80, VIEW_W - 80), y: rng.range(80, VIEW_H - 80), r: rng.range(180, 320), color: nebColors[i % nebColors.length] });
   }
   return {
     rng,
     stars,
+    nebulae,
+    rings: [], // shockwaves: {x, y, r, max, life, maxLife, color}
     phase: PHASE_TITLE,
     time: 0,
     score: 0,
@@ -105,6 +115,7 @@ export function startGame(world) {
   world.powers = [];
   world.particles = [];
   world.floaters = [];
+  world.rings = [];
   world.effects = { shield: 0, magnet: 0, rapid: 0, overdrive: 0 };
   showBanner(world, 'WAVE 1', 'clear the arena');
 }
@@ -114,7 +125,12 @@ function showBanner(world, text, sub) {
 }
 
 function addFloater(world, x, y, text, color) {
-  world.floaters.push({ x, y, text, color, until: world.time + 0.9 });
+  // Score popups used to pile on one spot and smear into an unreadable
+  // blob (the round-1 surge screenshot). Stagger each new one above the
+  // last few, and cap the list so old ones leave before the pile grows.
+  const near = world.floaters.filter((f) => Math.abs(f.x - x) < 60 && Math.abs(f.y - y) < 40).length;
+  world.floaters.push({ x, y: y - (near % 4) * 20, text, color, until: world.time + 0.9 });
+  if (world.floaters.length > 14) world.floaters.splice(0, world.floaters.length - 14);
 }
 
 function burst(world, x, y, color, n, speed) {
@@ -149,7 +165,10 @@ function killEnemy(world, index, byDash) {
   if (byDash) world.dashKills++;
   const base = e.score * (byDash ? DASH_KILL_BONUS : 1);
   awardScore(world, base, e.x, e.y, byDash ? 'DASH' : '');
-  burst(world, e.x, e.y, enemyColor(e.type), e.type === 'splitter' ? 22 : 14, 260);
+  burst(world, e.x, e.y, enemyColor(e.type), e.type === 'splitter' ? 30 : 22, 300);
+  // A shockwave ring marks the kill: the frame reads the explosion even
+  // after the particles have thinned out.
+  world.rings.push({ x: e.x, y: e.y, r: 6, max: e.radius * 3.4 + 26, life: 0.45, maxLife: 0.45, color: enemyColor(e.type) });
   world.events.push('explode');
   if (e.type === 'splitter') {
     for (let i = 0; i < 2; i++) {
@@ -196,7 +215,8 @@ function hurtPlayer(world, cause) {
   world.multiplier = 1;
   world.deathCause = cause;
   world.shake = 16;
-  burst(world, p.x, p.y, COLORS.player, 26, 320);
+  burst(world, p.x, p.y, COLORS.player, 36, 340);
+  world.rings.push({ x: p.x, y: p.y, r: 8, max: 120, life: 0.6, maxLife: 0.6, color: COLORS.player });
   world.events.push('hit');
   if (world.lives <= 0) {
     p.alive = false;
@@ -436,6 +456,13 @@ function updateParticles(world, dt) {
   for (let i = world.floaters.length - 1; i >= 0; i--) {
     if (world.time > world.floaters[i].until) world.floaters.splice(i, 1);
   }
+  for (let i = world.rings.length - 1; i >= 0; i--) {
+    const ring = world.rings[i];
+    ring.life -= dt;
+    const done = Math.max(0, 1 - ring.life / ring.maxLife);
+    ring.r = 6 + (ring.max - 6) * done;
+    if (ring.life <= 0) world.rings.splice(i, 1);
+  }
   world.shake = Math.max(0, world.shake - dt * 40);
 }
 
@@ -477,8 +504,8 @@ export function updateWorld(world, input, dt) {
   } else if (world.waveState === 'spawning') {
     world.spawnTimer -= dt;
     if (world.roster.length > 0 && world.spawnTimer <= 0) {
-      world.spawnTimer = 0.45;
-      const n = Math.min(world.roster.length, world.surge ? 3 : 2);
+      world.spawnTimer = 0.32;
+      const n = Math.min(world.roster.length, world.surge ? 4 : 3);
       for (let i = 0; i < n; i++) {
         const type = world.roster.shift();
         world.enemies.push(spawnEnemy(world.rng, type, world.wave));
